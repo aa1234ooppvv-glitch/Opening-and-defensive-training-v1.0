@@ -5,7 +5,7 @@ on:
       tag:
         description: 'رقم النسخة'
         required: true
-        default: 'v1.4'
+        default: 'v2.0'
 
 permissions:
   contents: write
@@ -25,7 +25,25 @@ jobs:
         with:
           gradle-version: '8.13'
 
+      - name: Signing key
+        env:
+          KEY_PASS: ${{ secrets.KEY_PASS }}
+        run: |
+          if [ -z "$KEY_PASS" ]; then echo "KEY_PASS is missing"; exit 1; fi
+          if [ ! -f release.p12 ]; then
+            keytool -genkeypair -keystore release.p12 -storetype PKCS12 -alias app -keyalg RSA -keysize 2048 -validity 10000 -storepass "$KEY_PASS" -dname "CN=App"
+            git config user.name github-actions
+            git config user.email github-actions@github.com
+            git add release.p12
+            git commit -m "Add signing key"
+            git push
+          fi
+
       - name: Build APK
+        env:
+          KEY_PASS: ${{ secrets.KEY_PASS }}
+          TAG: ${{ inputs.tag }}
+          VCODE: ${{ github.run_number }}
         run: |
           unzip -o -q '*.zip' -d extracted
           HTML="$(find extracted -name '*.html' | head -n 1)"
@@ -49,8 +67,17 @@ jobs:
                   applicationId 'com.training.defense'
                   minSdk 24
                   targetSdk 34
-                  versionCode 4
-                  versionName '1.4'
+                  versionCode System.getenv('VCODE').toInteger()
+                  versionName System.getenv('TAG')
+              }
+              signingConfigs {
+                  debug {
+                      storeFile file('../../release.p12')
+                      storeType 'pkcs12'
+                      storePassword System.getenv('KEY_PASS')
+                      keyAlias 'app'
+                      keyPassword System.getenv('KEY_PASS')
+                  }
               }
           }
           EOF
@@ -71,10 +98,21 @@ jobs:
           </manifest>
           EOF
 
+          if [ -f ../icon.png ]; then
+            mkdir -p app/src/main/res/drawable-nodpi
+            cp ../icon.png app/src/main/res/drawable-nodpi/icon.png
+            sed -i 's|<application |<application android:icon="@drawable/icon" |' app/src/main/AndroidManifest.xml
+          fi
+
           cat > app/src/main/java/com/training/defense/MainActivity.java <<'EOF'
           package com.training.defense;
 
           import android.app.Activity;
+          import android.content.Intent;
+          import android.content.pm.ShortcutInfo;
+          import android.content.pm.ShortcutManager;
+          import android.graphics.drawable.Icon;
+          import android.os.Build;
           import android.os.Bundle;
           import android.webkit.WebChromeClient;
           import android.webkit.WebView;
@@ -92,6 +130,21 @@ jobs:
                   web.setWebChromeClient(new WebChromeClient());
                   setContentView(web);
                   web.loadUrl("file:///android_asset/index.html");
+                  addShortcut();
+              }
+
+              private void addShortcut() {
+                  if (Build.VERSION.SDK_INT < 26) return;
+                  ShortcutManager sm = getSystemService(ShortcutManager.class);
+                  if (!sm.isRequestPinShortcutSupported() || !sm.getPinnedShortcuts().isEmpty()) return;
+                  int icon = getApplicationInfo().icon;
+                  if (icon == 0) icon = android.R.mipmap.sym_def_app_icon;
+                  Intent open = new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN);
+                  sm.requestPinShortcut(new ShortcutInfo.Builder(this, "home")
+                      .setShortLabel("تدريب الدفاع والهجوم")
+                      .setIcon(Icon.createWithResource(this, icon))
+                      .setIntent(open)
+                      .build(), null);
               }
           }
           EOF
