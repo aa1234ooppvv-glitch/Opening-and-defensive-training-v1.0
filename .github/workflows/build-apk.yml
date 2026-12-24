@@ -22,26 +22,73 @@ jobs:
           java-version: 17
 
       - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.13'
 
       - name: Build APK
         run: |
           unzip -o -q '*.zip' -d extracted
-          find extracted -name '*.zip' -execdir unzip -o -q {} \;
-          echo "=== FILES ==="
-          find extracted -maxdepth 4 | head -n 60
-          SETTINGS="$(find extracted -name 'settings.gradle*' | head -n 1)"
-          if [ -z "$SETTINGS" ]; then
-            echo "No settings.gradle found in zip"
-            exit 1
-          fi
-          cd "$(dirname "$SETTINGS")"
-          gradle assembleDebug
+          HTML="$(find extracted -name '*.html' | head -n 1)"
+          mkdir -p app/app/src/main/assets app/app/src/main/java/com/training/defense
+          cp -r "$(dirname "$HTML")"/. app/app/src/main/assets/
+          cp "$HTML" app/app/src/main/assets/index.html
+          cd app
 
-      - name: Publish Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-        run: |
-          APK="Opening-and-defensive-training-$TAG.apk"
-          cp "$(find extracted -name '*.apk' | head -n 1)" "$APK"
-          gh release create "$TAG" "$APK" --title "$TAG" --notes "APK $TAG"
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.13.0' }
+          android {
+              namespace 'com.training.defense'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'com.training.defense'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 4
+                  versionName '1.4'
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <application android:label="تدريب الدفاع والهجوم"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/training/defense/MainActivity.java <<'EOF'
+          package com.training.defense;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+
+          public class MainActivity extends Activity {
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  WebView web = new WebView(this);
+                  web.getSettings().setJavaScriptEnabled(true);
+                  web.getSettings().setDomStorageEnabled(true);
+                  web.getSettings().setAllowFileAccess(true);
+                  web.setWebViewClient(new WebViewClient());
+                  web.setWebChromeClient(new WebChromeClient());
+                  setContentView(web);
+                  web.loadUrl("file:///android_asset/index.html");
